@@ -26,8 +26,8 @@ use dashmap::DashMap;
 use either::Either;
 use pricelevel::OrderUpdate;
 use pricelevel::{
-    Hash32, Id, MatchResult, OrderType, PriceLevel, PriceLevelError, PriceLevelSnapshot, Side,
-    TakerKind, UuidGenerator,
+    Hash32, Id, MatchResult, OrderType, PriceLevel, PriceLevelError, PriceLevelSnapshot,
+    QueuePriority, Side, TakerKind, UuidGenerator,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -691,6 +691,13 @@ pub struct OrderBook<T = ()> {
     /// exact multiples of this value. `None` disables validation (default).
     pub(super) tick_size: Option<u128>,
 
+    /// Time priority rule among the orders resting at one price level
+    /// ([`QueuePriority::Fifo`] by default). Applied to every level this book
+    /// creates and to every level a snapshot restore rebuilds. Runtime
+    /// configuration: it is not part of the snapshot format, so restore into
+    /// a book configured with the same priority.
+    pub(super) queue_priority: QueuePriority,
+
     /// Minimum quantity increment for orders. When set, order quantities must be
     /// exact multiples of this value. `None` disables validation (default).
     pub(super) lot_size: Option<u64>,
@@ -1318,6 +1325,7 @@ where
             #[cfg(feature = "special_orders")]
             pending_stops: super::stop_orders::PendingStops::new(),
             tick_size: None,
+            queue_priority: QueuePriority::Fifo,
             lot_size: None,
             min_order_size: None,
             max_order_size: None,
@@ -2660,6 +2668,43 @@ where
     /// - `mode`: The STP mode to activate
     pub fn set_stp_mode(&mut self, mode: STPMode) {
         self.stp_mode = mode;
+    }
+
+    /// Set the time priority rule among the orders resting at one price level.
+    ///
+    /// [`QueuePriority::Lifo`] matches the freshest resting order at a price
+    /// first; any quantity amendment refreshes an order to the front of its
+    /// level, and a price change re-enters it at the front of the new level.
+    /// Price priority across levels is unchanged.
+    ///
+    /// # Errors
+    ///
+    /// [`OrderBookError::InvalidOperation`] if any price level exists: the
+    /// rule is fixed per level when the level is created, so it can only be
+    /// chosen while the book is empty.
+    pub fn set_queue_priority(&mut self, priority: QueuePriority) -> Result<(), OrderBookError> {
+        if !self.bids.is_empty() || !self.asks.is_empty() {
+            return Err(OrderBookError::InvalidOperation {
+                message: "queue priority can only be set on an empty book".to_string(),
+            });
+        }
+        self.queue_priority = priority;
+        Ok(())
+    }
+
+    /// Returns the configured time priority rule within a price level.
+    #[must_use]
+    #[inline]
+    pub fn queue_priority(&self) -> QueuePriority {
+        self.queue_priority
+    }
+
+    /// Create a new, empty order book with the given time priority rule
+    /// within each price level (see [`Self::set_queue_priority`]).
+    pub fn with_queue_priority(symbol: &str, priority: QueuePriority) -> Self {
+        let mut book = Self::new(symbol);
+        book.queue_priority = priority;
+        book
     }
 
     /// Returns the configured Self-Trade Prevention mode.
@@ -5374,7 +5419,8 @@ where
         // #243: when a risk config is restored, the per-account risk
         // aggregates are computed (checked) here too, so an overflowing
         // snapshot is a typed error before any live state is touched.
-        let prepared = Self::prepare_snapshot_levels(snapshot, risk_config.is_some())?;
+        let prepared =
+            Self::prepare_snapshot_levels(snapshot, risk_config.is_some(), self.queue_priority)?;
         // #250: a crossed or locked book is malformed input.
         Self::ensure_snapshot_not_crossed(&prepared)?;
 
@@ -5517,7 +5563,7 @@ where
     /// from a listener is safe.
     pub fn restore_from_snapshot(&self, snapshot: OrderBookSnapshot) -> Result<(), OrderBookError> {
         self.ensure_snapshot_symbol(&snapshot)?;
-        let prepared = Self::prepare_snapshot_levels(snapshot, false)?;
+        let prepared = Self::prepare_snapshot_levels(snapshot, false, self.queue_priority)?;
         // #250: a crossed or locked book is malformed input.
         Self::ensure_snapshot_not_crossed(&prepared)?;
         // #225: a live restore replaces every level and rebuilds the
@@ -5583,7 +5629,7 @@ where
         snapshot: OrderBookSnapshot,
     ) -> Result<(), OrderBookError> {
         self.ensure_snapshot_symbol(&snapshot)?;
-        let prepared = Self::prepare_snapshot_levels(snapshot, false)?;
+        let prepared = Self::prepare_snapshot_levels(snapshot, false, self.queue_priority)?;
         let _gate = self.submit_gate_write();
         self.commit_restored_levels(&prepared);
         Ok(())
@@ -5621,6 +5667,7 @@ where
     fn prepare_snapshot_levels(
         snapshot: OrderBookSnapshot,
         rebuild_risk: bool,
+        priority: QueuePriority,
     ) -> Result<PreparedSnapshotLevels, OrderBookError> {
         let convert = |levels: Vec<pricelevel::PriceLevelSnapshot>,
                        side: &str|
@@ -5628,7 +5675,7 @@ where
             let mut converted = Vec::with_capacity(levels.len());
             for level_snapshot in levels {
                 let price = level_snapshot.price().as_u128();
-                let price_level = PriceLevel::from_snapshot(level_snapshot)
+                let price_level = PriceLevel::from_snapshot_with_priority(level_snapshot, priority)
                     .map_err(OrderBookError::PriceLevelError)?;
                 converted.push((price, Arc::new(price_level)));
             }
