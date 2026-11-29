@@ -34,6 +34,7 @@ use crate::orderbook::stop_protection::StopProtection;
 use crate::orderbook::stp::STPMode;
 use crate::orderbook::trade::SubmitFailure;
 use crate::orderbook::{OrderBook, OrderBookError, OrderBookSnapshot};
+use pricelevel::QueuePriority;
 use serde::{Deserialize, Serialize};
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -154,6 +155,11 @@ pub struct ReplayBookConfig {
     /// [`stop_protection`](crate::orderbook::OrderBookSnapshotPackage::stop_protection)
     /// field).
     pub stop_protection: Option<StopProtection>,
+    /// Time priority rule within a price level the source book used
+    /// ([`QueuePriority::Fifo`] by default). Like the rest of this config it
+    /// is not journaled: replay with the source book's value, or the
+    /// replayed book matches makers in a different order.
+    pub queue_priority: QueuePriority,
 }
 
 impl ReplayBookConfig {
@@ -191,6 +197,7 @@ impl ReplayBookConfig {
             max_order_size,
             trade_id_namespace: None,
             stop_protection: None,
+            queue_priority: QueuePriority::Fifo,
         }
     }
 
@@ -229,6 +236,13 @@ impl ReplayBookConfig {
         self
     }
 
+    /// Returns this configuration with the within-level time priority set.
+    #[must_use]
+    pub fn with_queue_priority(mut self, priority: QueuePriority) -> Self {
+        self.queue_priority = priority;
+        self
+    }
+
     /// Applies this configuration to a freshly-constructed `book` in place,
     /// before any journal events are replayed into it.
     ///
@@ -260,6 +274,9 @@ impl ReplayBookConfig {
             book.set_trade_id_namespace(namespace);
         }
         book.set_stop_protection_unchecked(self.stop_protection);
+        // The book is fresh (no levels yet), so the priority applies to every
+        // level the replay creates.
+        book.queue_priority = self.queue_priority;
     }
 }
 

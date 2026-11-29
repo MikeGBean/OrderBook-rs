@@ -257,7 +257,7 @@ members = [
 
 [workspace.dependencies]
 orderbook-rs = { path = "." }
-pricelevel = "0.10"
+pricelevel = { git = "https://github.com/MikeGBean/PriceLevel", branch = "lifo-priority" }
 tracing = "0.1"
 uuid = { version = "1.29", features = ["v4", "v5", "serde"] }
 dashmap = "6.2"

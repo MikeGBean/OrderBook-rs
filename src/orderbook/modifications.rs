@@ -3424,7 +3424,7 @@ where
                 let mut created = false;
                 let entry = price_levels.get_or_insert_with(price, || {
                     created = true;
-                    Arc::new(PriceLevel::new(price))
+                    Arc::new(PriceLevel::with_priority(price, self.queue_priority))
                 });
                 // A concurrent creator cannot link this key while the
                 // exclusive stripe is held, so `created` is false only when

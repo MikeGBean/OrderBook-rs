@@ -31,6 +31,7 @@ mod filejournal_edge_case_tests;
 mod implied_volatility_tests;
 mod integration_workflow_tests;
 mod kill_switch_tests;
+mod lifo_priority_tests;
 mod manager_coverage_tests;
 mod manager_lifecycle_tests;
 mod market_order_by_amount_tests;

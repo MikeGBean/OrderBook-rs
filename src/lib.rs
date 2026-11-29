@@ -1881,7 +1881,7 @@ pub type LegacyOrderBook = OrderBook<()>;
 pub type DefaultOrderBook = OrderBook<()>;
 
 // Re-export pricelevel types with aliases
-pub use pricelevel::{Id, OrderType, Side, TimeInForce, TimestampMs};
+pub use pricelevel::{Id, OrderType, QueuePriority, Side, TimeInForce, TimestampMs};
 
 /// Legacy type alias for backward compatibility with code using `OrderId`.
 pub type OrderId = Id;
